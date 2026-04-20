@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Compass Spend — Multi-View Waterfall</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+  <style>
+    body { 
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
+      padding: 24px 40px; background: #f8f9fa; color: #1f2937;
+    }
+    h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+    .meta { color: #6b7280; font-size: 13px; margin-bottom: 20px; }
+    .tab-bar { display: flex; gap: 0; border-bottom: 2px solid #e5e7eb; }
+    .tab-btn {
+      padding: 10px 24px; font-size: 14px; font-weight: 600;
+      cursor: pointer; border: none; background: none;
+      color: #6b7280; border-bottom: 3px solid transparent;
+      margin-bottom: -2px; transition: all 0.15s;
+    }
+    .tab-btn.active { color: #111827; border-bottom-color: #3b82f6; }
+    .tab-btn:hover:not(.active) { color: #374151; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .summary-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin: 20px 0; }
+    .summary-card {
+      background: white; padding: 14px; border-radius: 10px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08); text-align: center;
+    }
+    .summary-card .label { font-size: 10px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }
+    .summary-card .value { font-size: 22px; font-weight: 700; margin-top: 3px; }
+    .summary-card .subvalue { font-size: 11px; color: #9ca3af; margin-top: 2px; }
+    .slate .value { color: #94a3b8; }
+    .red .value { color: #ef4444; }
+    .amber .value { color: #f59e0b; }
+    .blue .value { color: #3b82f6; }
+    .green .value { color: #10b981; }
+    .gray .value { color: #6b7280; }
+    .chart-card {
+      background: white; padding: 24px; border-radius: 10px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 28px;
+    }
+    .chart-title { font-size: 15px; font-weight: 600; margin-bottom: 14px; color: #111827; }
+    .chart-container-tall { position: relative; width: 100%; height: 560px; }
+    .chart-container { position: relative; width: 100%; height: 420px; }
+    .legend-row { display: flex; gap: 18px; margin-bottom: 16px; flex-wrap: wrap; }
+    .legend-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #4b5563; }
+    .legend-swatch { width: 14px; height: 14px; border-radius: 3px; }
+    .callout {
+      background: #fffbeb; border-left: 4px solid #f59e0b;
+      padding: 16px 20px; border-radius: 0 8px 8px 0;
+      margin-bottom: 28px; font-size: 14px; line-height: 1.6;
+    }
+    .callout strong { color: #92400e; }
+  </style>
+<style>
+    #gate { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    .gate-box { background: #fff; padding: 32px 36px; border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+      text-align: center; max-width: 360px; width: 100%; }
+    .gate-box h2 { margin: 0 0 8px; color: #111827; }
+    .gate-box p { color: #6b7280; font-size: 14px; margin: 0 0 16px; }
+    .gate-box input { width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 8px;
+      font-size: 16px; margin-bottom: 12px; }
+    .gate-box button { width: 100%; padding: 12px; background: #2563eb; color: #fff; border: none; border-radius: 8px;
+      font-weight: 600; cursor: pointer; font-size: 15px; }
+    .gate-box button:hover { background: #1d4ed8; }
+    #gate-err { min-height: 1.2em; margin: 8px 0 0; font-size: 13px; }
+</style></head>
+<body>
+<div id="gate">
+  <div class="gate-box">
+    <h2>Compass spend dashboard</h2>
+    <p>Enter the password to view the charts.</p>
+    <input type="password" id="cws-pw" autocomplete="current-password" />
+    <button type="button" id="cws-go">View dashboard</button>
+    <p id="gate-err" role="alert" aria-live="polite"></p>
+  </div>
+</div>
+<div id="app" style="display:none">
+
+  <h1>Compass Spend by Sub-Sector and Status</h1>
+  <p class="meta">Source: MSA Action Items + Entity WorkRate v7.5.1 | April 2026</p>
+
+  <div class="tab-bar">
+    <button class="tab-btn active" onclick="switchTab('all')">All Compass Accounts</button>
+    <button class="tab-btn" onclick="switchTab('100k')">Accounts ≥ $100K Spend</button>
+    <button class="tab-btn" onclick="switchTab('15k')">Accounts ≥ $15K Spend</button>
+  </div>
+
+  <div id="tab-all" class="tab-content active"></div>
+  <div id="tab-100k" class="tab-content"></div>
+  <div id="tab-15k" class="tab-content"></div>
+
+<script>
+Chart.register(ChartDataLabels);
+
+const COLORS = {
+  nm: '#cbd5e1', unsvc: '#fca5a5', unworked: '#fcd34d',
+  worked: '#6ee7b7', active: '#60a5fa'
+};
+
+const data_15k = {
+  "Bon Appetit":  { nm: 2138900,  unsvc: 153766,  unworked: 4158869,   worked: 10730931,  active: 8995265 },
+  "CCL":          { nm: 331601,   unsvc: 810488,  unworked: 1059346,   worked: 446630,    active: 1206082 },
+  "Canteen":      { nm: 109631,   unsvc: 18051,   unworked: 1094529,   worked: 1910875,   active: 625302 },
+  "Chartwells":   { nm: 121491,   unsvc: 755375,  unworked: 4389473,   worked: 16593971,  active: 3412528 },
+  "Crothall":     { nm: 111636,   unsvc: 480292,  unworked: 12597081,  worked: 1678703,   active: 115993 },
+  "ESFM":         { nm: 62297,    unsvc: 5954,    unworked: 235175,    worked: 371325,    active: 0 },
+  "Eurest":       { nm: 445053,   unsvc: 599639,  unworked: 10551830,  worked: 4636938,   active: 1923721 },
+  "Flik":         { nm: 670635,   unsvc: 508249,  unworked: 9764444,   worked: 5487609,   active: 4272590 },
+  "Levy":         { nm: 178252,   unsvc: 59551,   unworked: 578351,    worked: 268312,    active: 0 },
+  "Morrison HC":  { nm: 233811,   unsvc: 430287,  unworked: 2374595,   worked: 1649143,   active: 2827176 },
+  "RA B&I":       { nm: 347834,   unsvc: 16782,   unworked: 3439505,   worked: 1433571,   active: 1690152 },
+  "TouchPoint":   { nm: 85146,    unsvc: 0,       unworked: 6261342,   worked: 0,         active: 0 }
+};
+
+const data_100k = {
+  "Bon Appetit":  { nm: 2138900,  unsvc: 153766,  unworked: 3925512,   worked: 10520686,  active: 8874769 },
+  "CCL":          { nm: 331601,   unsvc: 810488,  unworked: 290316,    worked: 234145,    active: 1084369 },
+  "Canteen":      { nm: 109631,   unsvc: 18051,   unworked: 721748,    worked: 1671386,   active: 546665 },
+  "Chartwells":   { nm: 121491,   unsvc: 755375,  unworked: 3927415,   worked: 16239080,  active: 3167345 },
+  "Crothall":     { nm: 111636,   unsvc: 480292,  unworked: 12199839,  worked: 1274174,   active: 0 },
+  "ESFM":         { nm: 62297,    unsvc: 5954,    unworked: 0,         worked: 122632,    active: 0 },
+  "Eurest":       { nm: 445053,   unsvc: 599639,  unworked: 8427148,   worked: 4090315,   active: 756638 },
+  "Flik":         { nm: 670635,   unsvc: 508249,  unworked: 7430209,   worked: 5031753,   active: 3455101 },
+  "Levy":         { nm: 178252,   unsvc: 59551,   unworked: 563163,    worked: 181252,    active: 0 },
+  "Morrison HC":  { nm: 233811,   unsvc: 430287,  unworked: 1985918,   worked: 1649143,   active: 2602055 },
+  "RA B&I":       { nm: 347834,   unsvc: 16782,   unworked: 3400067,   worked: 1339873,   active: 1644993 },
+  "TouchPoint":   { nm: 85146,    unsvc: 0,       unworked: 6261342,   worked: 0,         active: 0 }
+};
+
+const data_all = {
+  "Bon Appetit":  { nm: 2698737,  unsvc: 180393,  unworked: 4177210,   worked: 10743134,  active: 9056524 },
+  "CCL":          { nm: 679519,   unsvc: 831346,  unworked: 1127804,   worked: 449817,    active: 1282352 },
+  "Canteen":      { nm: 307651,   unsvc: 43000,   unworked: 1156117,   worked: 1914729,   active: 658879 },
+  "Chartwells":   { nm: 1112209,  unsvc: 825202,  unworked: 4514995,   worked: 16605048,  active: 3452400 },
+  "Crothall":     { nm: 347522,   unsvc: 544886,  unworked: 12653484,  worked: 1751327,   active: 143994 },
+  "ESFM":         { nm: 461938,   unsvc: 71985,   unworked: 365659,    worked: 376176,    active: 0 },
+  "Eurest":       { nm: 1627708,  unsvc: 733314,  unworked: 10934001,  worked: 4644312,   active: 1979996 },
+  "Flik":         { nm: 1625177,  unsvc: 553347,  unworked: 10283180,  worked: 5503153,   active: 4421159 },
+  "Levy":         { nm: 881167,   unsvc: 65624,   unworked: 591981,    worked: 268312,    active: 0 },
+  "Morrison HC":  { nm: 491538,   unsvc: 493216,  unworked: 2429266,   worked: 1665732,   active: 2830994 },
+  "RA B&I":       { nm: 669198,   unsvc: 34128,   unworked: 3467068,   worked: 1437112,   active: 1772876 },
+  "SSC":          { nm: 85837,    unsvc: 18698,   unworked: 1659,      worked: 13518,     active: 9289 },
+  "TouchPoint":   { nm: 310370,   unsvc: 0,       unworked: 6269320,   worked: 0,         active: 0 }
+};
+
+const counts_15k = {
+  "Bon Appetit":  { unworked: 14, worked: 22, active: 11 },
+  "CCL":          { unworked: 19, worked: 7,  active: 6 },
+  "Canteen":      { unworked: 13, worked: 13, active: 3 },
+  "Chartwells":   { unworked: 25, worked: 19, active: 16 },
+  "Crothall":     { unworked: 27, worked: 10, active: 2 },
+  "ESFM":         { unworked: 6,  worked: 7,  active: 0 },
+  "Eurest":       { unworked: 73, worked: 21, active: 27 },
+  "Flik":         { unworked: 85, worked: 21, active: 21 },
+  "Levy":         { unworked: 2,  worked: 2,  active: 0 },
+  "Morrison HC":  { unworked: 17, worked: 3,  active: 7 },
+  "RA B&I":       { unworked: 6,  worked: 7,  active: 3 },
+  "TouchPoint":   { unworked: 3,  worked: 0,  active: 0 }
+};
+
+const counts_100k = {
+  "Bon Appetit":  { unworked: 9,  worked: 18, active: 9 },
+  "CCL":          { unworked: 2,  worked: 2,  active: 4 },
+  "Canteen":      { unworked: 4,  worked: 7,  active: 1 },
+  "Chartwells":   { unworked: 13, worked: 11, active: 10 },
+  "Crothall":     { unworked: 20, worked: 4,  active: 0 },
+  "ESFM":         { unworked: 0,  worked: 1,  active: 0 },
+  "Eurest":       { unworked: 16, worked: 7,  active: 5 },
+  "Flik":         { unworked: 28, worked: 8,  active: 6 },
+  "Levy":         { unworked: 1,  worked: 1,  active: 0 },
+  "Morrison HC":  { unworked: 7,  worked: 3,  active: 4 },
+  "RA B&I":       { unworked: 4,  worked: 4,  active: 2 },
+  "TouchPoint":   { unworked: 3,  worked: 0,  active: 0 }
+};
+
+const counts_all = {
+  "Bon Appetit":  { unworked: 22, worked: 25, active: 26 },
+  "CCL":          { unworked: 39, worked: 9,  active: 25 },
+  "Canteen":      { unworked: 30, worked: 18, active: 7 },
+  "Chartwells":   { unworked: 57, worked: 21, active: 28 },
+  "Crothall":     { unworked: 40, worked: 20, active: 6 },
+  "ESFM":         { unworked: 30, worked: 8,  active: 0 },
+  "Eurest":       { unworked: 164,worked: 27, active: 40 },
+  "Flik":         { unworked: 177,worked: 27, active: 51 },
+  "Levy":         { unworked: 5,  worked: 2,  active: 0 },
+  "Morrison HC":  { unworked: 28, worked: 6,  active: 9 },
+  "RA B&I":       { unworked: 10, worked: 8,  active: 24 },
+  "SSC":          { unworked: 1,  worked: 1,  active: 2 },
+  "TouchPoint":   { unworked: 4,  worked: 0,  active: 0 }
+};
+
+function buildTab(container, data, counts, tabLabel) {
+  const sectors = Object.keys(data).sort((a, b) => {
+    const ta = data[a].nm + data[a].unsvc + data[a].unworked + data[a].worked + data[a].active;
+    const tb = data[b].nm + data[b].unsvc + data[b].unworked + data[b].worked + data[b].active;
+    return tb - ta;
+  });
+
+  let gt = { nm: 0, unsvc: 0, uw: 0, w: 0, a: 0, uwC: 0, wC: 0, aC: 0 };
+  sectors.forEach(s => {
+    gt.nm += data[s].nm; gt.unsvc += data[s].unsvc;
+    gt.uw += data[s].unworked; gt.w += data[s].worked; gt.a += data[s].active;
+    const c = counts[s] || {};
+    gt.uwC += (c.unworked || 0); gt.wC += (c.worked || 0); gt.aC += (c.active || 0);
+  });
+  const grand = gt.nm + gt.unsvc + gt.uw + gt.w + gt.a;
+  const matched = grand - gt.nm;
+
+  const fmt = v => '$' + (Math.abs(v) / 1e6).toFixed(1) + 'M';
+  const pct = (v, t) => t > 0 ? ((v / t) * 100).toFixed(1) + '%' : '0%';
+
+  let html = `
+    <div class="summary-grid">
+      <div class="summary-card slate">
+        <div class="label">Not Matched to SF</div>
+        <div class="value">${fmt(gt.nm)}</div>
+        <div class="subvalue">${pct(gt.nm, grand)} of total</div>
+      </div>
+      <div class="summary-card red">
+        <div class="label">Unserviceable</div>
+        <div class="value">${fmt(gt.unsvc)}</div>
+        <div class="subvalue">${pct(gt.unsvc, grand)} of total</div>
+      </div>
+      <div class="summary-card amber">
+        <div class="label">Unworked</div>
+        <div class="value">${fmt(gt.uw)}</div>
+        <div class="subvalue">${gt.uwC} entities · ${pct(gt.uw, grand)}</div>
+      </div>
+      <div class="summary-card green">
+        <div class="label">Worked (non-Active)</div>
+        <div class="value">${fmt(gt.w)}</div>
+        <div class="subvalue">${gt.wC} entities · ${pct(gt.w, grand)}</div>
+      </div>
+      <div class="summary-card blue">
+        <div class="label">Active Partners</div>
+        <div class="value">${fmt(gt.a)}</div>
+        <div class="subvalue">${gt.aC} entities · ${pct(gt.a, grand)}</div>
+      </div>
+      <div class="summary-card gray">
+        <div class="label">Total</div>
+        <div class="value">${fmt(grand)}</div>
+        <div class="subvalue">${gt.uwC + gt.wC + gt.aC} matched entities</div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Key Insight:</strong> Of the <strong>${fmt(grand)}</strong> in Compass spend,
+      <strong>${pct(matched, grand)}</strong> is matched to Salesforce.
+      Within that matched universe, <strong>${fmt(gt.uw)} (${pct(gt.uw, matched)})</strong> sits in entities with zero activity — our addressable white space.
+      <strong>${fmt(gt.a)}</strong> is from <strong>${gt.aC} active partner entities</strong>.
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-title">Spend ($) by Sub-Sector and Status</div>
+      <div class="legend-row">
+        <div class="legend-item"><div class="legend-swatch" style="background:${COLORS.nm}"></div>Not matched to SF</div>
+        <div class="legend-item"><div class="legend-swatch" style="background:${COLORS.unsvc}"></div>Unserviceable</div>
+        <div class="legend-item"><div class="legend-swatch" style="background:${COLORS.unworked}"></div>Unworked</div>
+        <div class="legend-item"><div class="legend-swatch" style="background:${COLORS.worked}"></div>Worked</div>
+        <div class="legend-item"><div class="legend-swatch" style="background:${COLORS.active}"></div>Active Partners</div>
+      </div>
+      <div class="chart-container-tall"><canvas></canvas></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-title">Unworked Opportunity by Sub-Sector</div>
+      <div class="chart-container"><canvas></canvas></div>
+    </div>
+  `;
+  container.innerHTML = html;
+
+  const canvases = container.querySelectorAll('canvas');
+
+  const dlOpts = (minVal, color) => ({
+    display: ctx => ctx.dataset.data[ctx.dataIndex] > minVal,
+    color: color,
+    font: { size: 10, weight: '600' },
+    anchor: 'center', align: 'center',
+    formatter: v => '$' + (v / 1e6).toFixed(1) + 'M'
+  });
+
+  new Chart(canvases[0], {
+    type: 'bar',
+    data: {
+      labels: sectors,
+      datasets: [
+        { label: 'Not matched', data: sectors.map(s => data[s].nm), backgroundColor: COLORS.nm, stack: 's', datalabels: dlOpts(400000, '#475569') },
+        { label: 'Unserviceable', data: sectors.map(s => data[s].unsvc), backgroundColor: COLORS.unsvc, stack: 's', datalabels: dlOpts(400000, '#991b1b') },
+        { label: 'Unworked', data: sectors.map(s => data[s].unworked), backgroundColor: COLORS.unworked, stack: 's', datalabels: dlOpts(1200000, '#92400e') },
+        { label: 'Worked', data: sectors.map(s => data[s].worked), backgroundColor: COLORS.worked, stack: 's', datalabels: dlOpts(1200000, '#065f46') },
+        { label: 'Active', data: sectors.map(s => data[s].active), backgroundColor: COLORS.active, stack: 's', datalabels: dlOpts(1200000, '#1e40af') }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => `${ctx.dataset.label}: $${(ctx.raw / 1e6).toFixed(1)}M`,
+            afterBody: items => {
+              const i = items[0].dataIndex; const s = sectors[i]; const d = data[s];
+              return `
+Total: $${((d.nm + d.unsvc + d.unworked + d.worked + d.active) / 1e6).toFixed(1)}M`;
+            }
+          }
+        },
+        datalabels: {}
+      },
+      scales: {
+        x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11 } } },
+        y: { stacked: true, beginAtZero: true, title: { display: true, text: 'Spend ($)' }, ticks: { callback: v => `$${(v / 1e6).toFixed(0)}M` } }
+      }
+    }
+  });
+
+  const uwSectors = sectors.filter(s => data[s].unworked > 0).sort((a, b) => data[b].unworked - data[a].unworked);
+  new Chart(canvases[1], {
+    type: 'bar',
+    data: {
+      labels: uwSectors,
+      datasets: [{
+        label: 'Unworked Spend',
+        data: uwSectors.map(s => data[s].unworked),
+        backgroundColor: '#f59e0b', borderRadius: 4,
+        datalabels: {
+          display: true, color: '#374151', font: { size: 11, weight: '600' },
+          anchor: 'end', align: 'right',
+          formatter: v => '$' + (v / 1e6).toFixed(1) + 'M'
+        }
+      }]
+    },
+    options: {
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => `$${(ctx.raw / 1e6).toFixed(1)}M unworked` } }, datalabels: {} },
+      scales: {
+        x: { beginAtZero: true, title: { display: true, text: 'Unworked Spend ($)' }, ticks: { callback: v => `$${(v / 1e6).toFixed(0)}M` }, max: 16000000 },
+        y: { grid: { display: false } }
+      }
+    }
+  });
+}
+
+buildTab(document.getElementById('tab-all'), data_all, counts_all, 'all');
+buildTab(document.getElementById('tab-100k'), data_100k, counts_100k, '100k');
+buildTab(document.getElementById('tab-15k'), data_15k, counts_15k, '15k');
+
+function switchTab(id) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  event.target.classList.add('active');
+}
+</script>
+
+</div>
+<script>
+(function() {
+  var HASH = '2fca0c023ced6c358a62bd488f8e990693fe96862fdab2ef600b1055e0702eca';
+  function sha256Hex(str) {
+    if (!window.crypto || !window.crypto.subtle) return Promise.resolve('');
+    return window.crypto.subtle.digest('SHA-256', (new TextEncoder()).encode(str)).then(function(buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    });
+  }
+  function show() {
+    document.getElementById('gate').style.display = 'none';
+    var app = document.getElementById('app');
+    if (app) app.style.display = 'block';
+    // Charts were built while hidden; force layout + resize
+    setTimeout(function() {
+      window.dispatchEvent(new Event('resize'));
+      document.querySelectorAll('canvas').forEach(function(c) {
+        var ch = typeof Chart !== 'undefined' && Chart.getChart && Chart.getChart(c);
+        if (ch) ch.resize();
+      });
+    }, 50);
+  }
+  var unlocked = false;
+  try { unlocked = (sessionStorage.getItem('cws_dash') === '1'); } catch (e) { unlocked = false; }
+  if (unlocked) { setTimeout(show, 0); return; }
+  function onUnlock() {
+    var input = document.getElementById('cws-pw');
+    var err = document.getElementById('gate-err');
+    sha256Hex((input && input.value) || '').then(function(h) {
+      if (h === HASH) {
+        try { sessionStorage.setItem('cws_dash', '1'); } catch (e) {}
+        show();
+        if (err) err.textContent = '';
+      } else {
+        if (err) err.textContent = 'That password is not correct. Try again.';
+      }
+    });
+  }
+  var btn = document.getElementById('cws-go');
+  var i = document.getElementById('cws-pw');
+  if (btn) btn.addEventListener('click', onUnlock);
+  if (i) {
+    i.addEventListener('keydown', function(e) { if (e.key === 'Enter') onUnlock(); });
+    setTimeout(function() { if (i) i.focus(); }, 0);
+  }
+})();
+</script>
+
+</body>
+</html>
